@@ -4,6 +4,7 @@ import {
   type RiskScore, type RiskDimension,
 } from './protection';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 // Server-only Insure backend access (C-129). Calls the real Insure read-surface
 // (identity-service) via the gateway with the inter-service key, and maps the
@@ -14,10 +15,11 @@ import { gatewayFetch } from '@/lib/gateway-fetch';
 // gateway URL is server-only (API_GATEWAY_URL) — never shipped to the client.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const gwHeaders = () => ({
+// About the person's own data: their token, so the service checks the owner itself. Public: the internal key.
+const gwHeaders = (who: VerifiedSession | null = null) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
+  ...gatewayCredentials(who),
 });
 
 // enum LIVE_READONLY → 'live-readonly'
@@ -85,11 +87,12 @@ export interface ResolvedProtectionSurface {
 // snapshot (never a fabricated sample, even on a live-but-empty read). The
 // protection surfaces are Insure's definitional catalog (shown always). `owner` is
 // derived from the session by the BFF (never a client param, P6).
-export async function resolveOwnProtection(owner: string | null): Promise<ResolvedProtectionSurface> {
+export async function resolveOwnProtection(who: VerifiedSession | null): Promise<ResolvedProtectionSurface> {
+  const owner = who?.username ?? null;
   if (GW && owner) {
     try {
       const res = await gatewayFetch(`${GW}/api/identity/insure/risk/${encodeURIComponent(owner)}`, {
-        headers: gwHeaders(), cache: 'no-store',
+        headers: gwHeaders(who), cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
